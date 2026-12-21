@@ -8,3 +8,6 @@ __pycache__/
 # training run output
 runs/
 datasets/
+
+# MuJoCo writes its warnings here, in the working directory
+MUJOCO_LOG.TXT
