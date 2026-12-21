@@ -20,11 +20,13 @@ Shapes: B batch, T sequence length, d d_model, G groups, P pool entries, f d_ff.
 from __future__ import annotations
 
 import math
+from typing import Literal
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from . import fast_chunked, fast_pool
 from .config import BlockKind, ModelConfig
 from .layers import (
     INIT_STD,
@@ -35,6 +37,9 @@ from .layers import (
     causal_attention,
     rms_normalize,
 )
+
+DepthImpl = Literal["reference", "pool", "chunked"]
+DEPTH_IMPLS: tuple[DepthImpl, ...] = ("reference", "pool", "chunked")
 
 
 class DepthAttention(nn.Module):
@@ -110,7 +115,11 @@ class FlatLayer(nn.Module):
         )
 
     def forward(self, pool: torch.Tensor, rope: Rope, cache: KVCache | None) -> torch.Tensor:
-        x = self.norm(self.read(pool))  # (B, T, G, d): a different input per group
+        return self.run_block(self.read(pool), rope, cache)
+
+    def run_block(self, x: torch.Tensor, rope: Rope, cache: KVCache | None) -> torch.Tensor:
+        """The grouped block on the groups' read inputs x (B, T, G, d) -> (B, T, G, d)."""
+        x = self.norm(x)
         if isinstance(self.block, GroupedAttention):
             return self.block(x, rope, cache)
         return self.block(x)
@@ -121,10 +130,18 @@ class FlatTrunk(nn.Module):
 
     Depth attention mixes entries at the same position only, so incremental decoding
     needs no pool cache: the per-layer KV caches are the whole decode state.
+
+    ``depth_impl`` picks how the pool is stored and differentiated. ``"reference"`` is
+    the forward below. ``"pool"`` and ``"chunked"`` are faster training paths
+    (``fast_pool.py``, ``fast_chunked.py``) that compute the same function with the
+    same parameters. Set it at construction or later as ``trunk.depth_impl = ...``.
     """
 
-    def __init__(self, cfg: ModelConfig) -> None:
+    def __init__(self, cfg: ModelConfig, depth_impl: DepthImpl = "reference") -> None:
         super().__init__()
+        if depth_impl not in DEPTH_IMPLS:
+            raise ValueError(f"unknown depth_impl {depth_impl!r}; choose from {DEPTH_IMPLS}")
+        self.depth_impl: DepthImpl = depth_impl
         if cfg.arch != "flat":
             raise ValueError(f"FlatTrunk needs arch='flat', got {cfg.arch!r}")
         self.cfg = cfg
@@ -139,6 +156,10 @@ class FlatTrunk(nn.Module):
 
     def forward(self, x: torch.Tensor, caches: list[KVCache] | None = None) -> torch.Tensor:
         """Run positions ``x`` (B, T, d). With ``caches``, they continue the cached sequence."""
+        if self.depth_impl == "pool":
+            return fast_pool.flat_forward(self, x, caches)
+        if self.depth_impl == "chunked":
+            return fast_chunked.flat_forward(self, x, caches)
         start = 0 if caches is None else caches[0].seq_len
         rope = self.rope(start, x.shape[1])
         pool = rms_normalize(x).unsqueeze(2)  # (B, T, 1, d): the input is entry 0
