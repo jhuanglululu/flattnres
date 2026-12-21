@@ -29,7 +29,9 @@ class RMSNorm(nn.Module):
         self.weight = nn.Parameter(torch.ones(dim))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return F.rms_norm(x, (x.shape[-1],), self.weight, eps=NORM_EPS)
+        # Match the weight to x: under autocast x is bf16/fp16 while the weight stays fp32,
+        # and mixed dtypes fall back to an unfused kernel. A no-op in fp32.
+        return F.rms_norm(x, (x.shape[-1],), self.weight.to(x.dtype), eps=NORM_EPS)
 
 
 class RotaryEmbedding(nn.Module):
@@ -51,11 +53,9 @@ class RotaryEmbedding(nn.Module):
         self.register_buffer("cos", angles.cos(), persistent=False)
         self.register_buffer("sin", angles.sin(), persistent=False)
 
-    def forward(self, start: int, length: int) -> Rope:
-        """(cos, sin) for positions ``start .. start + length - 1``."""
-        if start + length > self.cos.shape[0]:
-            raise ValueError(f"position {start + length - 1} exceeds max_seq_len")
-        return self.cos[start : start + length], self.sin[start : start + length]
+    def forward(self, pos: torch.Tensor) -> Rope:
+        """(cos, sin) for the positions ``pos`` (T,)."""
+        return self.cos[pos], self.sin[pos]
 
 
 def apply_rope(x: torch.Tensor, rope: Rope) -> torch.Tensor:
@@ -66,20 +66,35 @@ def apply_rope(x: torch.Tensor, rope: Rope) -> torch.Tensor:
 
 
 class KVCache:
-    """Keys and values of the past positions of one attention layer, (B, H, T_past, hd)."""
+    """Keys and values of one attention layer in fixed (B, H, max_len, hd) buffers.
 
-    def __init__(self) -> None:
-        self.k: torch.Tensor | None = None
-        self.v: torch.Tensor | None = None
+    New positions are written at their index, so the buffers never change shape and one
+    decode step has the same shapes as the next (what torch.compile and CUDA graphs need).
+    Slots past the current position hold stale data; attention masks them out.
+    """
 
-    @property
-    def seq_len(self) -> int:
-        return 0 if self.k is None else self.k.shape[2]
+    def __init__(
+        self,
+        batch: int,
+        n_heads: int,
+        max_len: int,
+        head_dim: int,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> None:
+        shape = (batch, n_heads, max_len, head_dim)
+        self.k = torch.zeros(shape, device=device, dtype=dtype)
+        self.v = torch.zeros(shape, device=device, dtype=dtype)
+        # Fixed addresses let CUDA graphs update the buffers in place.
+        torch._dynamo.mark_static_address(self.k)
+        torch._dynamo.mark_static_address(self.v)
 
-    def update(self, k: torch.Tensor, v: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Append the new positions and return keys/values for all positions so far."""
-        self.k = k if self.k is None else torch.cat([self.k, k], dim=2)
-        self.v = v if self.v is None else torch.cat([self.v, v], dim=2)
+    def update(
+        self, k: torch.Tensor, v: torch.Tensor, pos: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Write k, v (B, H, T, hd) at positions ``pos`` (T,); return the whole buffers."""
+        self.k.index_copy_(2, pos, k.to(self.k.dtype))
+        self.v.index_copy_(2, pos, v.to(self.v.dtype))
         return self.k, self.v
 
 
@@ -89,12 +104,14 @@ def causal_attention(
     v: torch.Tensor,
     head_dim: int,
     rope: Rope,
-    cache: KVCache | None,
+    cache: KVCache | None = None,
+    pos: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Causal multi-head self-attention with RoPE, on already-projected q, k, v.
 
-    q, k, v: (B, T, n_heads * hd). Returns (B, T, n_heads * hd). With a cache, the
-    T new positions also attend to every cached position.
+    q, k, v: (B, T, n_heads * hd). Returns (B, T, n_heads * hd). Without a cache the T
+    positions are 0 .. T-1. With a cache, they are ``pos`` (T,) and also attend to every
+    earlier position in the cache.
     """
     B, T, width = q.shape
 
@@ -103,14 +120,13 @@ def causal_attention(
 
     q, k, v = split_heads(q), split_heads(k), split_heads(v)
     q, k = apply_rope(q, rope), apply_rope(k, rope)
-    if cache is not None:
-        k, v = cache.update(k, v)
-
-    n_past = k.shape[2] - T
-    if n_past == 0:
+    if cache is None:
         out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
-    else:  # query i sits at absolute position n_past + i and sees keys 0 .. n_past + i
-        mask = torch.ones(T, k.shape[2], dtype=torch.bool, device=q.device).tril(n_past)
+    else:
+        assert pos is not None, "decoding with a cache needs the positions"
+        k, v = cache.update(k, v, pos)
+        key_pos = torch.arange(k.shape[2], device=q.device)
+        mask = key_pos[None, :] <= pos[:, None]  # (T, max_len): query at pos sees keys <= pos
         out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
     return out.transpose(1, 2).reshape(B, T, width)
 
@@ -127,9 +143,15 @@ class CausalSelfAttention(nn.Module):
         nn.init.normal_(self.qkv.weight, std=INIT_STD)
         nn.init.normal_(self.out.weight, std=INIT_STD)
 
-    def forward(self, x: torch.Tensor, rope: Rope, cache: KVCache | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        rope: Rope,
+        cache: KVCache | None = None,
+        pos: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         q, k, v = self.qkv(x).chunk(3, dim=-1)
-        return self.out(causal_attention(q, k, v, self.head_dim, rope, cache))
+        return self.out(causal_attention(q, k, v, self.head_dim, rope, cache, pos))
 
 
 class SwiGLU(nn.Module):

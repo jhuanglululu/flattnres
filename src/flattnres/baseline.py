@@ -32,17 +32,31 @@ class BaselineTrunk(nn.Module):
         )
         self.final_norm = RMSNorm(cfg.d_model)
 
-    def new_caches(self) -> list[KVCache]:
-        """Empty decode state: one KV cache per block (MLP blocks leave theirs empty)."""
-        return [KVCache() for _ in self.blocks]
+    def new_caches(self, batch: int, max_len: int) -> list[KVCache | None]:
+        """Decode state for ``max_len`` positions: a KV cache per attention block, None per MLP."""
+        w = self.final_norm.weight
+        cfg = self.cfg
+        return [
+            KVCache(batch, cfg.n_heads, max_len, cfg.head_dim, w.device, w.dtype)
+            if kind == "attn"
+            else None
+            for kind in cfg.layer_kinds
+        ]
 
-    def forward(self, x: torch.Tensor, caches: list[KVCache] | None = None) -> torch.Tensor:
-        """Run positions ``x`` (B, T, d). With ``caches``, they continue the cached sequence."""
-        start = 0 if caches is None else caches[0].seq_len
-        rope = self.rope(start, x.shape[1])
+    def forward(
+        self,
+        x: torch.Tensor,
+        caches: list[KVCache | None] | None = None,
+        pos: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Run ``x`` (B, T, d) at positions 0 .. T-1, or with ``caches`` at positions ``pos``
+        (T,) after the cached ones."""
+        if pos is None:
+            pos = torch.arange(x.shape[1], device=x.device)
+        rope = self.rope(pos)
         for i, (norm, block) in enumerate(zip(self.norms, self.blocks, strict=True)):
             if isinstance(block, CausalSelfAttention):
-                x = x + block(norm(x), rope, None if caches is None else caches[i])
+                x = x + block(norm(x), rope, None if caches is None else caches[i], pos)
             else:
                 x = x + block(norm(x))
         return self.final_norm(x)

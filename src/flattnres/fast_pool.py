@@ -196,17 +196,18 @@ class _Read(torch.autograd.Function):
 
 
 def flat_forward(
-    trunk: FlatTrunk, x: torch.Tensor, caches: list[KVCache] | None = None
+    trunk: FlatTrunk, x: torch.Tensor, caches: list[KVCache | None] | None, pos: torch.Tensor
 ) -> torch.Tensor:
     """``FlatTrunk.forward`` with the pool in one preallocated buffer."""
-    start = 0 if caches is None else caches[0].seq_len
-    rope = trunk.rope(start, x.shape[1])
+    rope = trunk.rope(pos)
     layers = cast("list[FlatLayer]", list(trunk.layers))
     queries = [layer.read.depth_query for layer in layers] + [trunk.readout.depth_query]
     pool = DepthPool(x, queries, capacity=1 + trunk.cfg.n_blocks)
     handles = [pool.append_input(x)]
     for i, layer in enumerate(layers):
-        out = layer.run_block(pool.read(i, handles), rope, None if caches is None else caches[i])
+        out = layer.run_block(
+            pool.read(i, handles), rope, None if caches is None else caches[i], pos
+        )
         handles.append(pool.append(out))
     final = pool.read(len(layers), handles).squeeze(2)
     return trunk.final_norm(final)

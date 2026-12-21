@@ -6,6 +6,7 @@ import torch
 import torch.nn.functional as F
 
 from flattnres.config import ModelConfig
+from flattnres.flat import DEPTH_IMPLS, FlatTrunk
 from flattnres.model import LanguageModel, build_trunk
 
 VOCAB = 64
@@ -44,18 +45,48 @@ def test_future_positions_do_not_change_past_outputs(arch: str) -> None:
     assert not torch.allclose(out[:, j], out_changed[:, j])
 
 
-@pytest.mark.parametrize("arch", ARCHS)
-def test_cached_decode_matches_full_forward(arch: str) -> None:
-    # Prefill, then single tokens and multi-token chunks, against one full pass.
+# Every decode path: both trunks, and the flat trunk under each depth implementation.
+DECODE_VARIANTS = [("baseline", "reference")] + [("flat", impl) for impl in DEPTH_IMPLS]
+
+
+def _decode_model(arch: str, depth_impl: str) -> LanguageModel:
     model = LanguageModel(TINY[arch], VOCAB).eval()
+    if isinstance(model.trunk, FlatTrunk):
+        model.trunk.depth_impl = depth_impl  # type: ignore[assignment]
     randomize_depth_queries(model)
+    return model
+
+
+@pytest.mark.parametrize(("arch", "depth_impl"), DECODE_VARIANTS)
+def test_cached_decode_matches_full_forward(arch: str, depth_impl: str) -> None:
+    # Prefill, then single tokens and multi-token chunks, against one full pass.
+    model = _decode_model(arch, depth_impl)
     chunks = [5, 1, 3, 1, 1, 2, 3]
-    tokens = torch.randint(0, VOCAB, (2, sum(chunks)))
+    T = sum(chunks)
+    tokens = torch.randint(0, VOCAB, (2, T))
     with torch.no_grad():
         full = model(tokens)
-        caches = model.new_caches()
-        pieces = [model(part, caches) for part in tokens.split(chunks, dim=1)]
+        caches = model.new_caches(batch=2, max_len=T + 4)  # spare slots must stay masked
+        pieces = [
+            model(part, caches, pos)
+            for part, pos in zip(tokens.split(chunks, dim=1), torch.arange(T).split(chunks))
+        ]
     torch.testing.assert_close(torch.cat(pieces, dim=1), full, rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("arch", "depth_impl"), [("baseline", "reference"), ("flat", "reference"), ("flat", "buffered")]
+)
+def test_decode_steps_compile_to_one_graph(arch: str, depth_impl: str) -> None:
+    # Fixed shapes per step: a compiled decode loop must not recompile as positions advance.
+    model = _decode_model(arch, depth_impl)
+    caches = model.new_caches(batch=1, max_len=8)
+    torch._dynamo.reset()
+    step = torch.compile(model, backend="eager", fullgraph=True, dynamic=False)
+    token = torch.zeros(1, 1, dtype=torch.long)
+    with torch.no_grad(), torch._dynamo.config.patch(error_on_recompile=True):
+        for t in range(4):
+            token = step(token, caches, torch.tensor([t])).argmax(-1)
 
 
 @pytest.mark.parametrize("arch", ARCHS)

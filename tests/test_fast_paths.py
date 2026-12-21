@@ -1,5 +1,6 @@
-"""The fast training paths ("pool", "chunked") must compute exactly the reference flat
-trunk: same logits and same gradient for every parameter, from the same weights."""
+"""The fast paths must compute exactly the reference flat trunk from the same weights:
+the training paths ("pool", "chunked") the same logits and every parameter gradient, the
+inference path ("buffered") the same outputs."""
 
 import copy
 
@@ -13,7 +14,7 @@ from flattnres.fast_pool import DepthPool
 from flattnres.flat import FlatTrunk
 from flattnres.model import LanguageModel
 
-FAST = ["pool", "chunked"]
+FAST = ["pool", "chunked"]  # training paths: compared on gradients too
 VOCAB = 64
 # (groups, layers): G=1, odd and even layer counts, and a wide G with few layers.
 SHAPES = [(1, 3), (2, 4), (3, 5), (12, 2)]
@@ -59,18 +60,15 @@ def test_fast_path_matches_reference(impl, groups, n_layers, dtype) -> None:
         torch.testing.assert_close(grads[name], ref_grad, rtol=rtol, atol=atol, msg=name)
 
 
-@pytest.mark.parametrize("impl", FAST)
+@pytest.mark.parametrize("impl", [*FAST, "buffered"])
 def test_every_impl_gives_the_same_outputs_from_the_same_weights(impl) -> None:
-    # Full forward and cached decode, switching the path on one model.
+    # Switching the path on one model. Cached decode per path is in test_trunks.py.
     model = _model(groups=3, n_layers=3).eval()
     tokens = torch.randint(0, VOCAB, (2, 10))
     with torch.no_grad():
         expected = model(tokens)
         _trunk(model).depth_impl = impl
         torch.testing.assert_close(model(tokens), expected)
-        caches = model.new_caches()
-        pieces = [model(part, caches) for part in tokens.split([4, 1, 3, 2], dim=1)]
-    torch.testing.assert_close(torch.cat(pieces, dim=1), expected, rtol=1e-4, atol=1e-5)
 
 
 def _f64(*shape: int) -> torch.Tensor:

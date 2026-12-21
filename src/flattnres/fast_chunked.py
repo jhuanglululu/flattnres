@@ -77,16 +77,15 @@ def depth_read(query: torch.Tensor, chunks: list[torch.Tensor]) -> torch.Tensor:
 
 
 def flat_forward(
-    trunk: FlatTrunk, x: torch.Tensor, caches: list[KVCache] | None = None
+    trunk: FlatTrunk, x: torch.Tensor, caches: list[KVCache | None] | None, pos: torch.Tensor
 ) -> torch.Tensor:
     """``FlatTrunk.forward`` with the pool kept as chunks."""
-    start = 0 if caches is None else caches[0].seq_len
-    rope = trunk.rope(start, x.shape[1])
+    rope = trunk.rope(pos)
     # Under autocast the embedding is fp32; store every entry in the matmul dtype.
     dtype = compute_dtype(x)
     chunks = [rms_normalize(x).to(dtype).unsqueeze(2)]  # (B, T, 1, d): the input is entry 0
     for i, layer in enumerate(cast("list[FlatLayer]", list(trunk.layers))):
         read = depth_read(layer.read.depth_query, chunks)
-        out = layer.run_block(read, rope, None if caches is None else caches[i])
+        out = layer.run_block(read, rope, None if caches is None else caches[i], pos)
         chunks.append(rms_normalize(out).to(dtype))
     return trunk.final_norm(depth_read(trunk.readout.depth_query, chunks).squeeze(2))

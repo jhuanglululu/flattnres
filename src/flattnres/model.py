@@ -38,10 +38,16 @@ class LanguageModel(nn.Module):
         nn.init.normal_(self.embed.weight, std=INIT_STD)
         self.trunk = build_trunk(cfg)
 
-    def new_caches(self) -> list[KVCache]:
-        return self.trunk.new_caches()
+    def new_caches(self, batch: int, max_len: int) -> list[KVCache | None]:
+        return self.trunk.new_caches(batch, max_len)
 
-    def forward(self, tokens: torch.Tensor, caches: list[KVCache] | None = None) -> torch.Tensor:
-        """With ``caches``, ``tokens`` continue the cached sequence and the caches grow."""
-        h = self.trunk(self.embed(tokens), caches)
+    def forward(
+        self,
+        tokens: torch.Tensor,
+        caches: list[KVCache | None] | None = None,
+        pos: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Without ``caches``, tokens sit at positions 0 .. T-1. With ``caches``, they sit at
+        ``pos`` (T,) and are written into the caches."""
+        h = self.trunk(self.embed(tokens), caches, pos)
         return F.linear(h, self.embed.weight)

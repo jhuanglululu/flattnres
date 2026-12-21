@@ -26,7 +26,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from . import fast_chunked, fast_pool
+from . import fast_chunked, fast_decode, fast_pool
 from .config import BlockKind, ModelConfig
 from .layers import (
     INIT_STD,
@@ -38,8 +38,8 @@ from .layers import (
     rms_normalize,
 )
 
-DepthImpl = Literal["reference", "pool", "chunked"]
-DEPTH_IMPLS: tuple[DepthImpl, ...] = ("reference", "pool", "chunked")
+DepthImpl = Literal["reference", "pool", "chunked", "buffered"]
+DEPTH_IMPLS: tuple[DepthImpl, ...] = ("reference", "pool", "chunked", "buffered")
 
 
 class DepthAttention(nn.Module):
@@ -75,12 +75,18 @@ class GroupedAttention(nn.Module):
         nn.init.normal_(self.w_qkv, std=INIT_STD)
         nn.init.normal_(self.w_out, std=INIT_STD)
 
-    def forward(self, x: torch.Tensor, rope: Rope, cache: KVCache | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        rope: Rope,
+        cache: KVCache | None = None,
+        pos: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         B, T, G, d = x.shape
         q, k, v = torch.einsum("btgd,gde->btge", x, self.w_qkv).chunk(3, dim=-1)
         # (B, T, G, d) -> (B, T, G*d): group g owns heads g*n_heads .. (g+1)*n_heads - 1.
         q, k, v = q.flatten(2), k.flatten(2), v.flatten(2)
-        out = causal_attention(q, k, v, self.head_dim, rope, cache).view(B, T, G, d)
+        out = causal_attention(q, k, v, self.head_dim, rope, cache, pos).view(B, T, G, d)
         return torch.einsum("btgd,gde->btge", out, self.w_out)
 
 
@@ -114,14 +120,18 @@ class FlatLayer(nn.Module):
             else GroupedSwiGLU(cfg.groups, cfg.d_model, cfg.d_ff)
         )
 
-    def forward(self, pool: torch.Tensor, rope: Rope, cache: KVCache | None) -> torch.Tensor:
-        return self.run_block(self.read(pool), rope, cache)
+    def forward(
+        self, pool: torch.Tensor, rope: Rope, cache: KVCache | None, pos: torch.Tensor
+    ) -> torch.Tensor:
+        return self.run_block(self.read(pool), rope, cache, pos)
 
-    def run_block(self, x: torch.Tensor, rope: Rope, cache: KVCache | None) -> torch.Tensor:
+    def run_block(
+        self, x: torch.Tensor, rope: Rope, cache: KVCache | None, pos: torch.Tensor
+    ) -> torch.Tensor:
         """The grouped block on the groups' read inputs x (B, T, G, d) -> (B, T, G, d)."""
         x = self.norm(x)
         if isinstance(self.block, GroupedAttention):
-            return self.block(x, rope, cache)
+            return self.block(x, rope, cache, pos)
         return self.block(x)
 
 
@@ -133,8 +143,9 @@ class FlatTrunk(nn.Module):
 
     ``depth_impl`` picks how the pool is stored and differentiated. ``"reference"`` is
     the forward below. ``"pool"`` and ``"chunked"`` are faster training paths
-    (``fast_pool.py``, ``fast_chunked.py``) that compute the same function with the
-    same parameters. Set it at construction or later as ``trunk.depth_impl = ...``.
+    (``fast_pool.py``, ``fast_chunked.py``) and ``"buffered"`` is an inference-only path
+    with fixed shapes (``fast_decode.py``). All compute the same function with the same
+    parameters. Set it at construction or later as ``trunk.depth_impl = ...``.
     """
 
     def __init__(self, cfg: ModelConfig, depth_impl: DepthImpl = "reference") -> None:
@@ -150,21 +161,39 @@ class FlatTrunk(nn.Module):
         self.readout = DepthAttention(1, cfg.d_model)
         self.final_norm = RMSNorm(cfg.d_model)
 
-    def new_caches(self) -> list[KVCache]:
-        """Empty decode state: one KV cache per layer (MLP layers leave theirs empty)."""
-        return [KVCache() for _ in self.layers]
+    def new_caches(self, batch: int, max_len: int) -> list[KVCache | None]:
+        """Decode state for ``max_len`` positions: a KV cache per attention layer (its G
+        groups as G * n_heads heads), None per MLP layer."""
+        w = self.final_norm.weight
+        cfg = self.cfg
+        heads = cfg.groups * cfg.n_heads
+        return [
+            KVCache(batch, heads, max_len, cfg.head_dim, w.device, w.dtype)
+            if kind == "attn"
+            else None
+            for kind in cfg.layer_kinds
+        ]
 
-    def forward(self, x: torch.Tensor, caches: list[KVCache] | None = None) -> torch.Tensor:
-        """Run positions ``x`` (B, T, d). With ``caches``, they continue the cached sequence."""
+    def forward(
+        self,
+        x: torch.Tensor,
+        caches: list[KVCache | None] | None = None,
+        pos: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Run ``x`` (B, T, d) at positions 0 .. T-1, or with ``caches`` at positions ``pos``
+        (T,) after the cached ones."""
+        if pos is None:
+            pos = torch.arange(x.shape[1], device=x.device)
         if self.depth_impl == "pool":
-            return fast_pool.flat_forward(self, x, caches)
+            return fast_pool.flat_forward(self, x, caches, pos)
         if self.depth_impl == "chunked":
-            return fast_chunked.flat_forward(self, x, caches)
-        start = 0 if caches is None else caches[0].seq_len
-        rope = self.rope(start, x.shape[1])
+            return fast_chunked.flat_forward(self, x, caches, pos)
+        if self.depth_impl == "buffered":
+            return fast_decode.flat_forward(self, x, caches, pos)
+        rope = self.rope(pos)
         pool = rms_normalize(x).unsqueeze(2)  # (B, T, 1, d): the input is entry 0
         for i, layer in enumerate(self.layers):
-            out = layer(pool, rope, None if caches is None else caches[i])
+            out = layer(pool, rope, None if caches is None else caches[i], pos)
             # Entries are normalized once on append, so reads mix entries of equal scale.
             pool = torch.cat([pool, rms_normalize(out)], dim=2)  # P grows by G
         return self.final_norm(self.readout(pool).squeeze(2))
