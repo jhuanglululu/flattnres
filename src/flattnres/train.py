@@ -33,20 +33,14 @@ import torch.nn.functional as F
 
 from .config import ModelConfig
 from .data import open_split, read_meta, train_batch, val_batches
-from .flat import DEPTH_IMPLS, DepthImpl, FlatTrunk
 from .machine import ROOT, environment, pick_device
 from .model import LanguageModel
 from .presets import Recipe
 from .tokenizer import load_tokenizer, tokenizer_hash
 
 
-def build_model(cfg: ModelConfig, vocab_size: int, depth_impl: DepthImpl) -> LanguageModel:
-    if depth_impl not in DEPTH_IMPLS:
-        raise ValueError(f"unknown depth_impl {depth_impl!r}; choose from {DEPTH_IMPLS}")
-    model = LanguageModel(cfg, vocab_size)
-    if isinstance(model.trunk, FlatTrunk):  # same function and parameters under every impl
-        model.trunk.depth_impl = depth_impl
-    return model
+def build_model(cfg: ModelConfig, vocab_size: int) -> LanguageModel:
+    return LanguageModel(cfg, vocab_size)
 
 
 def param_groups(model: nn.Module, weight_decay: float) -> list[dict]:
@@ -119,7 +113,6 @@ def train(
     device: str | None = None,
     resume: bool = False,
     stop_at: int | None = None,
-    depth_impl: DepthImpl = "reference",
     label: str = "",
 ) -> None:
     """Train ``cfg`` with ``recipe`` and write the run to ``out_dir`` (see module docstring).
@@ -143,7 +136,7 @@ def train(
 
     torch.manual_seed(seed)  # weight init
     data_rng = torch.Generator().manual_seed(seed)  # batch order, independent of the device
-    model = build_model(cfg, vocab_size, depth_impl).to(dev)
+    model = build_model(cfg, vocab_size).to(dev)
     n_params = sum(p.numel() for p in model.parameters())
     opt = torch.optim.AdamW(
         param_groups(model, recipe.weight_decay), lr=recipe.lr, betas=(0.9, 0.95)
@@ -177,7 +170,7 @@ def train(
     log = log_path.open("a" if start else "w")
     if start == 0:
         first = {"type": "meta", "label": label, "seed": seed, "params": n_params}
-        first |= {"depth_impl": depth_impl, "steps": total, "data": str(data_dir)}
+        first |= {"steps": total, "data": str(data_dir)}
         write(log, first | {"tokenizer_sha256": meta["tokenizer_sha256"], **configs, **env})
     else:
         write(log, {"type": "resume", "step": start, **env})

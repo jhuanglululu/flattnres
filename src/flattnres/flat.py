@@ -26,7 +26,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from . import fast_chunked, fast_decode, fast_pool
+from . import fast_decode
 from .config import BlockKind, ModelConfig
 from .layers import (
     INIT_STD,
@@ -38,8 +38,8 @@ from .layers import (
     rms_normalize,
 )
 
-DepthImpl = Literal["reference", "pool", "chunked", "buffered"]
-DEPTH_IMPLS: tuple[DepthImpl, ...] = ("reference", "pool", "chunked", "buffered")
+DepthImpl = Literal["reference", "buffered"]
+DEPTH_IMPLS: tuple[DepthImpl, ...] = ("reference", "buffered")
 
 
 class DepthAttention(nn.Module):
@@ -141,11 +141,10 @@ class FlatTrunk(nn.Module):
     Depth attention mixes entries at the same position only, so incremental decoding
     needs no pool cache: the per-layer KV caches are the whole decode state.
 
-    ``depth_impl`` picks how the pool is stored and differentiated. ``"reference"`` is
-    the forward below. ``"pool"`` and ``"chunked"`` are faster training paths
-    (``fast_pool.py``, ``fast_chunked.py``) and ``"buffered"`` is an inference-only path
-    with fixed shapes (``fast_decode.py``). All compute the same function with the same
-    parameters. Set it at construction or later as ``trunk.depth_impl = ...``.
+    ``depth_impl`` picks how the pool is stored. ``"reference"`` is the forward below and
+    is what training uses. ``"buffered"`` is an inference-only path with fixed shapes
+    (``fast_decode.py``) that computes the same function with the same parameters. Set it
+    at construction or later as ``trunk.depth_impl = ...``.
     """
 
     def __init__(self, cfg: ModelConfig, depth_impl: DepthImpl = "reference") -> None:
@@ -184,10 +183,6 @@ class FlatTrunk(nn.Module):
         (T,) after the cached ones."""
         if pos is None:
             pos = torch.arange(x.shape[1], device=x.device)
-        if self.depth_impl == "pool":
-            return fast_pool.flat_forward(self, x, caches, pos)
-        if self.depth_impl == "chunked":
-            return fast_chunked.flat_forward(self, x, caches, pos)
         if self.depth_impl == "buffered":
             return fast_decode.flat_forward(self, x, caches, pos)
         rope = self.rope(pos)

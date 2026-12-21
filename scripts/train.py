@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flattnres.machine import ROOT
 from flattnres.presets import MODELS, RECIPES
-from flattnres.train import DEPTH_IMPLS, train
+from flattnres.train import train
 
 
 def main() -> None:
@@ -28,7 +28,6 @@ def main() -> None:
     p.add_argument("--resume", action="store_true", help="continue from <out>/latest.pt if any")
     p.add_argument("--stop-at", type=int, help="stop after this step; --resume continues")
     p.add_argument("--micro-batch", type=int, help="split each batch to fit memory")
-    p.add_argument("--depth-impl", default="reference", choices=DEPTH_IMPLS)
     args = p.parse_args()
 
     recipe = RECIPES[args.recipe]
@@ -43,7 +42,6 @@ def main() -> None:
         device=args.device,
         resume=args.resume,
         stop_at=args.stop_at,
-        depth_impl=args.depth_impl,
         label=f"{args.model}/{args.recipe}/{args.seed}",
     )
 
