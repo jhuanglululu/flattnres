@@ -148,7 +148,10 @@ def train(
     start = 0
     if resume and latest_path.exists():
         state = torch.load(latest_path, map_location="cpu", weights_only=True)
-        if state["configs"] != configs:
+        # Rebuild the saved model config, so fields added to ModelConfig since the
+        # checkpoint was written compare at their defaults.
+        saved = state["configs"] | {"model": asdict(ModelConfig(**state["configs"]["model"]))}
+        if saved != configs:
             raise ValueError(f"{latest_path} was written by a different model or recipe")
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["optimizer"])
