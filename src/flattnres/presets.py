@@ -7,7 +7,7 @@ Models are ``ModelConfig``s keyed by name. Recipes say how long and on what to t
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 
@@ -130,6 +130,8 @@ RECIPES: dict[str, Recipe] = {
         ckpt_every=500,
     ),
 }
+# The same recipe trained twice as long: does the flat/wide gap keep growing with tokens?
+RECIPES["full-2b"] = replace(RECIPES["full"], tokens=2_000_000_000)
 
 
 def count_params(cfg: ModelConfig, vocab_size: int = VOCAB_SIZE) -> int:
