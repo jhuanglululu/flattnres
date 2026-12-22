@@ -47,6 +47,8 @@ MODELS |= {
     "baseline-8": _baseline(8),
     "baseline-6": _baseline(6),
     "baseline-4": _baseline(4),
+    "wide-18": _baseline(18, d_model=576, d_ff=1760),
+    "wide-16": _baseline(16, d_model=640, d_ff=1664),
     "wide-12": _baseline(12, d_model=704, d_ff=2080),
     "wide-10": _baseline(10, d_model=768, d_ff=2240),
     "wide-8": _baseline(8, d_model=832, d_ff=2624),
