@@ -4,7 +4,8 @@ import pytest
 
 from flattnres.presets import MODELS, count_params
 
-SWEEP = ["flat2", "flat3", "flat4", "flat6", "flat12"]
+# The block-matched sweep, and the hybrid variants that redistribute flat3's 24 blocks.
+SWEEP = ["flat2", "flat3", "flat4", "flat6", "flat12", "flat-grow", "flat-stem"]
 
 
 @pytest.mark.parametrize("name", SWEEP)

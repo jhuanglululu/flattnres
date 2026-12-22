@@ -133,13 +133,18 @@ def causal_attention(
 
 class CausalSelfAttention(nn.Module):
     """Multi-head causal self-attention, (B, T, d) -> (B, T, d), with q/k/v fused in one
-    projection."""
+    projection.
 
-    def __init__(self, d_model: int, n_heads: int) -> None:
+    ``head_dim`` defaults to ``d_model // n_heads``. Given explicitly, the heads may be
+    wider than d in total: q/k/v project d -> n_heads * head_dim, and ``out`` back to d.
+    """
+
+    def __init__(self, d_model: int, n_heads: int, head_dim: int | None = None) -> None:
         super().__init__()
-        self.head_dim = d_model // n_heads
-        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
-        self.out = nn.Linear(d_model, d_model, bias=False)
+        self.head_dim = head_dim or d_model // n_heads
+        inner = n_heads * self.head_dim
+        self.qkv = nn.Linear(d_model, 3 * inner, bias=False)
+        self.out = nn.Linear(inner, d_model, bias=False)
         nn.init.normal_(self.qkv.weight, std=INIT_STD)
         nn.init.normal_(self.out.weight, std=INIT_STD)
 

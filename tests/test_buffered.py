@@ -11,9 +11,20 @@ from flattnres.model import LanguageModel
 VOCAB = 64
 
 
-@pytest.mark.parametrize(("groups", "n_layers"), [(1, 3), (3, 3), (12, 2)])
-def test_buffered_matches_reference_from_the_same_weights(groups: int, n_layers: int) -> None:
-    cfg = ModelConfig("flat", 32, n_heads=4, d_ff=48, n_layers=n_layers, groups=groups)
+CONFIGS = {
+    "G1": ModelConfig("flat", 32, n_heads=4, d_ff=48, n_layers=3, groups=1),
+    "G3": ModelConfig("flat", 32, n_heads=4, d_ff=48, n_layers=3, groups=3),
+    "G12": ModelConfig("flat", 32, n_heads=4, d_ff=48, n_layers=2, groups=12),
+    "schedule": ModelConfig(
+        "flat", 32, n_heads=4, d_ff=48, n_layers=4, group_schedule=(1, 3, 2, 5)
+    ),
+    "stem": ModelConfig("flat", 32, n_heads=4, d_ff=48, n_layers=5, groups=3, stem_layers=2),
+}
+
+
+@pytest.mark.parametrize("name", CONFIGS)
+def test_buffered_matches_reference_from_the_same_weights(name: str) -> None:
+    cfg = CONFIGS[name]
     model = LanguageModel(cfg, VOCAB).eval()
     with torch.no_grad():  # move off the zero init so reads are not plain averages
         for name, p in model.named_parameters():

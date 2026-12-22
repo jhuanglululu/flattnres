@@ -14,6 +14,15 @@ Depth queries start at zero, so at initialization every read is the plain averag
 the pool. All depth-query parameters are named ``depth_query`` (an optimizer excludes
 them from weight decay).
 
+Hybrid variants, set in ``ModelConfig`` (the defaults give the trunk above):
+
+- ``group_schedule``: each layer has its own number of groups G, and the pool grows by
+  that layer's G.
+- ``stem_layers``: the first layers form a *stem*, a plain pre-norm residual stack as in
+  baseline.py, with each layer one wide block holding its G groups' weights merged. The
+  stem's output, RMS-normalized, is the pool's only initial entry, in place of the input.
+  The remaining layers are flat layers as above.
+
 Shapes: B batch, T sequence length, d d_model, G groups, P pool entries, f d_ff.
 """
 
@@ -27,13 +36,16 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from . import fast_decode
+from .baseline import residual_stack
 from .config import BlockKind, ModelConfig
 from .layers import (
     INIT_STD,
+    CausalSelfAttention,
     KVCache,
     RMSNorm,
     Rope,
     RotaryEmbedding,
+    SwiGLU,
     causal_attention,
     rms_normalize,
 )
@@ -107,17 +119,17 @@ class GroupedSwiGLU(nn.Module):
 
 
 class FlatLayer(nn.Module):
-    """One homogeneous layer: each group reads its input from the pool, then the grouped
-    block runs. pool (B, T, P, d) -> new entries (B, T, G, d)."""
+    """One homogeneous layer of G groups: each group reads its input from the pool, then
+    the grouped block runs. pool (B, T, P, d) -> new entries (B, T, G, d)."""
 
-    def __init__(self, kind: BlockKind, cfg: ModelConfig) -> None:
+    def __init__(self, kind: BlockKind, groups: int, cfg: ModelConfig) -> None:
         super().__init__()
-        self.read = DepthAttention(cfg.groups, cfg.d_model)
+        self.read = DepthAttention(groups, cfg.d_model)
         self.norm = RMSNorm(cfg.d_model)  # one scale shared by the G groups
         self.block = (
-            GroupedAttention(cfg.groups, cfg.d_model, cfg.n_heads)
+            GroupedAttention(groups, cfg.d_model, cfg.n_heads)
             if kind == "attn"
-            else GroupedSwiGLU(cfg.groups, cfg.d_model, cfg.d_ff)
+            else GroupedSwiGLU(groups, cfg.d_model, cfg.d_ff)
         )
 
     def forward(
@@ -133,6 +145,30 @@ class FlatLayer(nn.Module):
         if isinstance(self.block, GroupedAttention):
             return self.block(x, rope, cache, pos)
         return self.block(x)
+
+
+class WideStem(nn.Module):
+    """The first ``cfg.stem_layers`` layers as a plain pre-norm residual stack,
+    (B, T, d) -> (B, T, d). Layer i is one block with its G groups' weights merged:
+    attention with G * n_heads heads of ``head_dim``, or SwiGLU with G * d_ff hidden units.
+    With no stem layers it is empty and returns its input."""
+
+    def __init__(self, cfg: ModelConfig) -> None:
+        super().__init__()
+        n = cfg.stem_layers
+        layers = list(zip(cfg.layer_kinds[:n], cfg.layer_groups[:n], strict=True))
+        self.norms = nn.ModuleList(RMSNorm(cfg.d_model) for _ in layers)
+        self.blocks = nn.ModuleList(
+            CausalSelfAttention(cfg.d_model, g * cfg.n_heads, cfg.head_dim)
+            if kind == "attn"
+            else SwiGLU(cfg.d_model, g * cfg.d_ff)
+            for kind, g in layers
+        )
+
+    def forward(
+        self, x: torch.Tensor, rope: Rope, caches: list[KVCache | None] | None, pos: torch.Tensor
+    ) -> torch.Tensor:
+        return residual_stack(x, self.norms, self.blocks, rope, caches, pos)
 
 
 class FlatTrunk(nn.Module):
@@ -156,22 +192,36 @@ class FlatTrunk(nn.Module):
             raise ValueError(f"FlatTrunk needs arch='flat', got {cfg.arch!r}")
         self.cfg = cfg
         self.rope = RotaryEmbedding(cfg.head_dim, cfg.max_seq_len, cfg.rope_theta)
-        self.layers = nn.ModuleList(FlatLayer(kind, cfg) for kind in cfg.layer_kinds)
+        self.stem = WideStem(cfg)
+        s = cfg.stem_layers
+        self.layers = nn.ModuleList(
+            FlatLayer(kind, g, cfg)
+            for kind, g in zip(cfg.layer_kinds[s:], cfg.layer_groups[s:], strict=True)
+        )
         self.readout = DepthAttention(1, cfg.d_model)
         self.final_norm = RMSNorm(cfg.d_model)
 
     def new_caches(self, batch: int, max_len: int) -> list[KVCache | None]:
         """Decode state for ``max_len`` positions: a KV cache per attention layer (its G
-        groups as G * n_heads heads), None per MLP layer."""
+        groups, or the stem block's merged heads, as G * n_heads heads), None per MLP
+        layer."""
         w = self.final_norm.weight
         cfg = self.cfg
-        heads = cfg.groups * cfg.n_heads
         return [
-            KVCache(batch, heads, max_len, cfg.head_dim, w.device, w.dtype)
+            KVCache(batch, g * cfg.n_heads, max_len, cfg.head_dim, w.device, w.dtype)
             if kind == "attn"
             else None
-            for kind in cfg.layer_kinds
+            for kind, g in zip(cfg.layer_kinds, cfg.layer_groups, strict=True)
         ]
+
+    def split_caches(
+        self, caches: list[KVCache | None] | None
+    ) -> tuple[list[KVCache | None] | None, list[KVCache | None]]:
+        """The stem's caches, and one cache (or None) per flat layer."""
+        if caches is None:
+            return None, [None] * len(self.layers)
+        s = self.cfg.stem_layers
+        return caches[:s], caches[s:]
 
     def forward(
         self,
@@ -186,9 +236,11 @@ class FlatTrunk(nn.Module):
         if self.depth_impl == "buffered":
             return fast_decode.flat_forward(self, x, caches, pos)
         rope = self.rope(pos)
-        pool = rms_normalize(x).unsqueeze(2)  # (B, T, 1, d): the input is entry 0
-        for i, layer in enumerate(self.layers):
-            out = layer(pool, rope, None if caches is None else caches[i], pos)
+        stem_caches, layer_caches = self.split_caches(caches)
+        x = self.stem(x, rope, stem_caches, pos)  # x itself when there is no stem
+        pool = rms_normalize(x).unsqueeze(2)  # (B, T, 1, d): entry 0
+        for layer, cache in zip(self.layers, layer_caches, strict=True):
+            out = layer(pool, rope, cache, pos)
             # Entries are normalized once on append, so reads mix entries of equal scale.
-            pool = torch.cat([pool, rms_normalize(out)], dim=2)  # P grows by G
+            pool = torch.cat([pool, rms_normalize(out)], dim=2)  # P grows by the layer's G
         return self.final_norm(self.readout(pool).squeeze(2))

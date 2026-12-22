@@ -54,6 +54,23 @@ MODELS |= {
     "wide-4": _baseline(4, d_model=1152, d_ff=3456),
 }
 
+# --- Hybrid variants. ---
+# Test whether depth attention is wasted in the bottom layers, where the pool holds few
+# entries (in the first layer only the input, so all groups read the same thing). Both keep
+# flat3's 24 blocks' worth of weights at d=512 and its sequential depth of 8 layers.
+# - flat-grow: narrow bottom, wide top. Groups per layer 1,1,2,2,4,4,5,5 (12 attn + 12 mlp).
+# - flat-stem: the first 4 layers are a plain wide residual stack (each block holds the
+#   weights of 3 merged groups: 24 heads, or d_ff 3 * 1472); the stem's output is the
+#   pool's only initial entry for 4 flat layers with G=3.
+MODELS |= {
+    "flat-grow": ModelConfig(
+        "flat", 512, n_heads=8, d_ff=1472, n_layers=8, group_schedule=(1, 1, 2, 2, 4, 4, 5, 5)
+    ),
+    "flat-stem": ModelConfig(
+        "flat", 512, n_heads=8, d_ff=1472, n_layers=8, groups=3, stem_layers=4
+    ),
+}
+
 
 @dataclass(frozen=True)
 class Recipe:

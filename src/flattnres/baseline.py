@@ -11,7 +11,7 @@ import torch
 import torch.nn as nn
 
 from .config import ModelConfig
-from .layers import CausalSelfAttention, KVCache, RMSNorm, RotaryEmbedding, SwiGLU
+from .layers import CausalSelfAttention, KVCache, RMSNorm, Rope, RotaryEmbedding, SwiGLU
 
 
 class BaselineTrunk(nn.Module):
@@ -53,10 +53,23 @@ class BaselineTrunk(nn.Module):
         (T,) after the cached ones."""
         if pos is None:
             pos = torch.arange(x.shape[1], device=x.device)
-        rope = self.rope(pos)
-        for i, (norm, block) in enumerate(zip(self.norms, self.blocks, strict=True)):
-            if isinstance(block, CausalSelfAttention):
-                x = x + block(norm(x), rope, None if caches is None else caches[i], pos)
-            else:
-                x = x + block(norm(x))
+        x = residual_stack(x, self.norms, self.blocks, self.rope(pos), caches, pos)
         return self.final_norm(x)
+
+
+def residual_stack(
+    x: torch.Tensor,
+    norms: nn.ModuleList,
+    blocks: nn.ModuleList,
+    rope: Rope,
+    caches: list[KVCache | None] | None,
+    pos: torch.Tensor,
+) -> torch.Tensor:
+    """``x = x + block(norm(x))`` for each block in turn; ``caches[i]`` belongs to block i.
+    Also the wide stem of a hybrid flat trunk (flat.py)."""
+    for i, (norm, block) in enumerate(zip(norms, blocks, strict=True)):
+        if isinstance(block, CausalSelfAttention):
+            x = x + block(norm(x), rope, None if caches is None else caches[i], pos)
+        else:
+            x = x + block(norm(x))
+    return x

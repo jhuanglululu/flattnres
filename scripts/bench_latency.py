@@ -204,8 +204,9 @@ def main() -> None:
     if args.list:
         print(f"{'model':<14}{'arch':>9}{'depth':>7}{'groups':>7}{'d':>6}{'d_ff':>6}{'params':>13}")
         for name, cfg in MODELS.items():
+            groups = cfg.groups if cfg.group_schedule is None else "sched"
             print(
-                f"{name:<14}{cfg.arch:>9}{sequential_depth(cfg):>7}{cfg.groups:>7}"
+                f"{name:<14}{cfg.arch:>9}{sequential_depth(cfg):>7}{groups:>7}"
                 f"{cfg.d_model:>6}{cfg.d_ff:>6}{count_params(cfg):>13,}"
             )
         return
