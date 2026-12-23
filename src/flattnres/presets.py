@@ -35,14 +35,16 @@ MODELS: dict[str, ModelConfig] = {
     "tiny-baseline": ModelConfig("baseline", 64, n_heads=4, d_ff=176, n_layers=8, max_seq_len=128),
 }
 
-# --- Iso-latency baselines: PROVISIONAL. ---
-# Shallower baselines meant to match the decode latency of flat3 / flat4 / flat6 (8 / 6 / 4
-# layers). The block counts are fixed once the latency benchmark has run.
-# - baseline-N: same width as the sweep, so fewer parameters.
-# - wide-N: same ~44M parameters as the sweep, spent on a wider block (head_dim stays 64).
+# --- Shallower baselines for the latency-matched comparison (README section 3). ---
+# - baseline-N: the sweep's width with N blocks, so fewer parameters. N = 8 / 6 / 4 is the
+#   sequential depth of flat3 / flat4 / flat6.
+# - wide-N: the sweep's ~44M parameters spent on a wider block (head_dim stays 64).
 #   d_model is the multiple of 64 nearest the size where d_ff/d_model stays near the sweep's
 #   2.875; d_ff (a multiple of 64) then brings the total within 0.5% of the 24-block
 #   baseline. Check with `python -m flattnres.presets`.
+# Each flat model is paired with the wide-N of equal or slightly higher decode latency,
+# measured with scripts/bench_latency.py on an RTX 5090 (bf16, CUDA graphs). wide-16 was
+# measured but not trained.
 MODELS |= {
     "baseline-8": _baseline(8),
     "baseline-6": _baseline(6),
@@ -119,7 +121,7 @@ RECIPES: dict[str, Recipe] = {
         eval_every=250,
         ckpt_every=250,
     ),
-    # The real run. The token budget is provisional until the pilot has measured tokens/s.
+    # The real run: 1B tokens, 30,517 steps.
     "full": Recipe(
         data="datasets/fineweb-edu-2000M",
         tokens=1_000_000_000,

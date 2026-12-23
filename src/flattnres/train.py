@@ -26,6 +26,7 @@ import os
 import time
 from dataclasses import asdict
 from pathlib import Path
+from typing import Protocol
 
 import torch
 import torch.nn as nn
@@ -57,7 +58,20 @@ def param_groups(model: nn.Module, weight_decay: float) -> list[dict]:
     ]
 
 
-def lr_at(step: int, recipe: Recipe) -> float:
+class Schedule(Protocol):
+    """The recipe fields ``lr_at`` reads; the LM and the control ``Recipe`` both have them."""
+
+    @property
+    def steps(self) -> int: ...
+    @property
+    def lr(self) -> float: ...
+    @property
+    def warmup_frac(self) -> float: ...
+    @property
+    def final_lr_frac(self) -> float: ...
+
+
+def lr_at(step: int, recipe: Schedule) -> float:
     """Linear warmup to ``recipe.lr``, then cosine decay to ``final_lr_frac * lr`` at the last
     step. ``step`` counts from 0."""
     total = recipe.steps

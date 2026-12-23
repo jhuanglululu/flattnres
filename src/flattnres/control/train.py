@@ -113,7 +113,7 @@ def train(
             break
         timer += time.perf_counter() - paused
 
-        lr = lr_at(step, recipe)  # type: ignore[arg-type]  # reads steps, lr, warmup/final fracs
+        lr = lr_at(step, recipe)
         for group in opt.param_groups:
             group["lr"] = lr
         b = train_batch(train_eps, recipe.batch_size, data_rng).to(dev)
