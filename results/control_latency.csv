@@ -1,0 +1,26 @@
+device,device_name,dtype,mode,model,env,sequential_depth,params,rounds,step_ms,step_ms_min,step_ms_max,source
+cuda,NVIDIA GeForce RTX 5090,bf16,eager,baseline,halfcheetah,24,9942790,11,5.9377,5.52038,6.11905,tmp/bench/cuda-5090/policy-cuda-eager.json/cuda-bf16-eager-halfcheetah-20261222-144930.json
+cuda,NVIDIA GeForce RTX 5090,bf16,eager,flat3,halfcheetah,8,9945094,11,5.14558,4.8606,5.26929,tmp/bench/cuda-5090/policy-cuda-eager.json/cuda-bf16-eager-halfcheetah-20261222-144930.json
+cuda,NVIDIA GeForce RTX 5090,bf16,eager,flat6,halfcheetah,4,9944070,11,2.88725,2.68135,2.93866,tmp/bench/cuda-5090/policy-cuda-eager.json/cuda-bf16-eager-halfcheetah-20261222-144930.json
+cuda,NVIDIA GeForce RTX 5090,bf16,eager,wide-8,halfcheetah,8,9937990,11,2.20926,1.99324,2.23563,tmp/bench/cuda-5090/policy-cuda-eager.json/cuda-bf16-eager-halfcheetah-20261222-144930.json
+cuda,NVIDIA GeForce RTX 5090,bf16,eager,wide-4,halfcheetah,4,9934726,11,1.2319,1.11779,1.24236,tmp/bench/cuda-5090/policy-cuda-eager.json/cuda-bf16-eager-halfcheetah-20261222-144930.json
+cuda,NVIDIA GeForce RTX 5090,bf16,reduce-overhead,baseline,halfcheetah,24,9942790,11,1.06743,1.06555,1.07016,tmp/bench/cuda-5090/policy-cuda-reduce-overhead.json/cuda-bf16-reduce-overhead-halfcheetah-20261222-144841.json
+cuda,NVIDIA GeForce RTX 5090,bf16,reduce-overhead,flat3,halfcheetah,8,9945094,11,0.531541,0.529576,0.53699,tmp/bench/cuda-5090/policy-cuda-reduce-overhead.json/cuda-bf16-reduce-overhead-halfcheetah-20261222-144841.json
+cuda,NVIDIA GeForce RTX 5090,bf16,reduce-overhead,flat6,halfcheetah,4,9944070,11,0.352651,0.350343,0.362113,tmp/bench/cuda-5090/policy-cuda-reduce-overhead.json/cuda-bf16-reduce-overhead-halfcheetah-20261222-144841.json
+cuda,NVIDIA GeForce RTX 5090,bf16,reduce-overhead,wide-8,halfcheetah,8,9937990,11,0.457738,0.456402,0.473718,tmp/bench/cuda-5090/policy-cuda-reduce-overhead.json/cuda-bf16-reduce-overhead-halfcheetah-20261222-144841.json
+cuda,NVIDIA GeForce RTX 5090,bf16,reduce-overhead,wide-4,halfcheetah,4,9934726,11,0.306335,0.303741,0.307248,tmp/bench/cuda-5090/policy-cuda-reduce-overhead.json/cuda-bf16-reduce-overhead-halfcheetah-20261222-144841.json
+cpu,Apple M1 Pro,fp32,compile,baseline,halfcheetah,24,9942790,11,2.39222,2.28917,3.42015,tmp/bench/policy/cpu-fp32-compile-halfcheetah-20261222-070104.json
+cpu,Apple M1 Pro,fp32,compile,flat3,halfcheetah,8,9945094,11,4.96506,4.75081,9.09926,tmp/bench/policy/cpu-fp32-compile-halfcheetah-20261222-070104.json
+cpu,Apple M1 Pro,fp32,compile,flat6,halfcheetah,4,9944070,11,3.58182,3.23399,4.87305,tmp/bench/policy/cpu-fp32-compile-halfcheetah-20261222-070104.json
+cpu,Apple M1 Pro,fp32,compile,wide-8,halfcheetah,8,9937990,11,1.98709,1.90913,2.45216,tmp/bench/policy/cpu-fp32-compile-halfcheetah-20261222-070104.json
+cpu,Apple M1 Pro,fp32,compile,wide-4,halfcheetah,4,9934726,11,1.74841,1.62572,2.00109,tmp/bench/policy/cpu-fp32-compile-halfcheetah-20261222-070104.json
+cpu,Apple M1 Pro,fp32,eager,baseline,halfcheetah,24,9942790,11,3.43184,3.33001,3.94279,tmp/bench/policy/cpu-fp32-eager-halfcheetah-20261222-065912.json
+cpu,Apple M1 Pro,fp32,eager,flat3,halfcheetah,8,9945094,11,3.63618,3.58649,3.84487,tmp/bench/policy/cpu-fp32-eager-halfcheetah-20261222-065912.json
+cpu,Apple M1 Pro,fp32,eager,flat6,halfcheetah,4,9944070,11,3.04504,2.91548,3.35321,tmp/bench/policy/cpu-fp32-eager-halfcheetah-20261222-065912.json
+cpu,Apple M1 Pro,fp32,eager,wide-8,halfcheetah,8,9937990,11,2.32934,2.28002,2.51825,tmp/bench/policy/cpu-fp32-eager-halfcheetah-20261222-065912.json
+cpu,Apple M1 Pro,fp32,eager,wide-4,halfcheetah,4,9934726,11,1.93439,1.90102,2.0054,tmp/bench/policy/cpu-fp32-eager-halfcheetah-20261222-065912.json
+mps,Apple M1 Pro,fp32,eager,baseline,halfcheetah,24,9942790,11,3.11807,2.93627,3.25977,tmp/bench/policy/mps-fp32-eager-halfcheetah-20261222-065954.json
+mps,Apple M1 Pro,fp32,eager,flat3,halfcheetah,8,9945094,11,3.97176,3.88313,4.23853,tmp/bench/policy/mps-fp32-eager-halfcheetah-20261222-065954.json
+mps,Apple M1 Pro,fp32,eager,flat6,halfcheetah,4,9944070,11,2.80175,2.73213,2.94643,tmp/bench/policy/mps-fp32-eager-halfcheetah-20261222-065954.json
+mps,Apple M1 Pro,fp32,eager,wide-8,halfcheetah,8,9937990,11,2.10123,1.70143,2.28177,tmp/bench/policy/mps-fp32-eager-halfcheetah-20261222-065954.json
+mps,Apple M1 Pro,fp32,eager,wide-4,halfcheetah,4,9934726,11,1.63881,1.33843,1.76184,tmp/bench/policy/mps-fp32-eager-halfcheetah-20261222-065954.json

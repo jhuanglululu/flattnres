@@ -1,0 +1,13 @@
+device_name,dtype,mode,model,batch,seq,step_ms,step_ms_min,step_ms_max,peak_mb,source
+NVIDIA GeForce RTX 5090,bf16,compile,baseline,32,1024,75.0607,71.5634,75.3277,8805.19,tmp/bench/cuda-5090/step_bf16_compile_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,compile,flat2,32,1024,187.112,186.014,188.801,16499.8,tmp/bench/cuda-5090/step_bf16_compile_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,compile,flat3,32,1024,155.384,152.895,155.683,13495.3,tmp/bench/cuda-5090/step_bf16_compile_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,compile,flat4,32,1024,146.015,142.32,146.227,12805,tmp/bench/cuda-5090/step_bf16_compile_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,compile,flat6,32,1024,133.478,130.567,133.658,11310,tmp/bench/cuda-5090/step_bf16_compile_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,compile,flat12,32,1024,184.271,181.756,184.64,15063.2,tmp/bench/cuda-5090/step_bf16_compile_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,eager,baseline,32,1024,103.188,99.6666,103.543,12467.3,tmp/bench/cuda-5090/step_bf16_eager_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,eager,flat2,32,1024,316.112,312.361,316.432,24181.3,tmp/bench/cuda-5090/step_bf16_eager_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,eager,flat3,32,1024,258.086,256.528,258.384,20848.2,tmp/bench/cuda-5090/step_bf16_eager_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,eager,flat4,32,1024,239.443,237.165,239.671,19178.4,tmp/bench/cuda-5090/step_bf16_eager_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,eager,flat6,32,1024,214.893,213.952,215.17,17508.2,tmp/bench/cuda-5090/step_bf16_eager_b32.jsonl
+NVIDIA GeForce RTX 5090,bf16,eager,flat12,32,1024,192.471,191.63,192.959,15829.5,tmp/bench/cuda-5090/step_bf16_eager_b32.jsonl
