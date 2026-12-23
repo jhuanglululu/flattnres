@@ -2,19 +2,21 @@
 
     uv run python scripts/make_results.py
 
-Inputs (all local and untracked; the script fails if one is missing):
+Inputs (all local and untracked, under the gitignored runs/; the script fails if one is
+missing):
 
 - ``runs/<model>/<recipe>/<seed>/log.jsonl``: LM training logs, recipes ``full`` (1B tokens)
   and ``full-2b`` (2B tokens). ``pilot`` runs are skipped.
-- ``tmp/bench/cuda-5090/latency*.json/*.json`` and ``tmp/bench/latency/*.json``: outputs of
+- ``runs/bench/cuda-5090/latency*/*.json`` and ``runs/bench/latency/*.json``: outputs of
   scripts/bench_latency.py on the RTX 5090 and the M1 Pro. Only the ``buffered`` depth path
   is kept (``reference`` on eager MPS is a known-slow path). When a model was measured more
   than once on the same device, dtype and mode, the latest file wins; differences of more
   than 5% between files are printed.
-- ``tmp/bench/cuda-5090/step_bf16_{compile,eager}_b32.jsonl``: training step time on the
-  5090 (the ``reference`` depth path; ``pool`` and ``chunked`` were deleted from the code).
+- ``runs/bench/cuda-5090/step*.jsonl``: outputs of scripts/bench_step.py (training step time)
+  on the 5090. Rows of the removed ``pool`` and ``chunked`` training paths, which older files
+  mark in a ``path`` field, are skipped.
 - ``runs/control/<env>/<model>/0/{log.jsonl,eval.json}``: control-policy runs.
-- ``tmp/bench/policy/*.json`` and ``tmp/bench/cuda-5090/policy-*.json/*.json``: outputs of
+- ``runs/bench/policy/*.json`` and ``runs/bench/cuda-5090/policy-*/*.json``: outputs of
   scripts/bench_policy.py.
 
 Outputs: results/lm_runs.csv, lm_curves.csv, lm_latency.csv, train_step.csv, control.csv,
@@ -23,6 +25,7 @@ control_latency.csv. Every row records the file it came from (relative to the re
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 from pathlib import Path
@@ -30,6 +33,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "results"
+BENCH = ROOT / "runs/bench"
 LM_RECIPES = ("full", "full-2b")
 DTYPE_NAMES = {"float32": "fp32", "float16": "fp16", "bfloat16": "bf16", "bf16-autocast": "bf16"}
 DUPLICATE_TOLERANCE = 0.05
@@ -174,8 +178,8 @@ def dedupe_latest(rows: list[Row], key: tuple[str, ...], values: tuple[str, ...]
 
 def lm_latency() -> list[Row]:
     files = need(
-        list((ROOT / "tmp/bench/cuda-5090").glob("latency*.json/*.json"))
-        + list((ROOT / "tmp/bench/latency").glob("*.json")),
+        list((BENCH / "cuda-5090").glob("latency*/*.json"))
+        + list((BENCH / "latency").glob("*.json")),
         "LM latency JSON",
     )
     rows = []
@@ -213,12 +217,9 @@ def lm_latency() -> list[Row]:
 
 def train_step() -> list[Row]:
     rows = []
-    for mode in ("compile", "eager"):
-        path = ROOT / f"tmp/bench/cuda-5090/step_bf16_{mode}_b32.jsonl"
-        if not path.exists():
-            raise FileNotFoundError(rel(path))
+    for path in need(list((BENCH / "cuda-5090").glob("step*.jsonl")), "train step JSONL"):
         for r in read_jsonl(path):
-            if r["path"] != "reference":
+            if r.get("path", "reference") != "reference":
                 continue  # pool and chunked were deleted from the code
             rows.append(
                 {
@@ -286,8 +287,8 @@ def control() -> list[Row]:
 
 def control_latency() -> list[Row]:
     files = need(
-        list((ROOT / "tmp/bench/policy").glob("*.json"))
-        + list((ROOT / "tmp/bench/cuda-5090").glob("policy-*.json/*.json")),
+        list((BENCH / "policy").glob("*.json"))
+        + list((BENCH / "cuda-5090").glob("policy-*/*.json")),
         "policy latency JSON",
     )
     rows = []
@@ -317,6 +318,7 @@ def control_latency() -> list[Row]:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description=__doc__.split("\n")[0]).parse_args()
     runs, curves = lm_runs()
     write_csv("lm_runs.csv", runs)
     write_csv("lm_curves.csv", curves)

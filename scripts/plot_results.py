@@ -17,6 +17,7 @@ gray. Shape separates the subfamilies (plain flat vs hybrid, 24-block vs shallow
 
 from __future__ import annotations
 
+import argparse
 import csv
 from collections import defaultdict
 from pathlib import Path
@@ -406,6 +407,7 @@ def fig4() -> None:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description=__doc__.split("\n")[0]).parse_args()
     fig1()
     fig2()
     fig3()

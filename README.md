@@ -478,20 +478,32 @@ done
 Runs are written to `runs/<model>/<recipe>/<seed>/`; a run interrupted mid-way continues
 with `--resume`.
 
-Latency (random weights, no checkpoints needed). `scripts/make_results.py` reads CUDA
-results from folders matching `tmp/bench/cuda-5090/latency*.json/` and local ones from
-`tmp/bench/latency/`:
+Benchmarks use random weights, so they need no checkpoints. Their raw outputs go under
+`runs/bench/` (gitignored, like the runs). `scripts/make_results.py` reads the RTX 5090
+outputs from `runs/bench/cuda-5090/` and the Mac outputs from the scripts' default folders,
+`runs/bench/latency/` and `runs/bench/policy/`.
+
+Latency:
 
 ```sh
 for mode in reduce-overhead compile eager; do
   uv run python scripts/bench_latency.py --device cuda --dtype bf16 --mode $mode \
-    --out tmp/bench/cuda-5090/latency-$mode.json \
+    --out runs/bench/cuda-5090/latency-$mode \
     --models baseline flat2 flat3 flat4 flat6 flat12 flat-grow flat-stem \
              wide-18 wide-16 wide-12 wide-10 wide-8 wide-6 wide-4 baseline-8 baseline-6 baseline-4
 done
 uv run python scripts/bench_latency.py --device mps --dtype fp32
 uv run python scripts/bench_latency.py --device mps --dtype fp16
 uv run python scripts/bench_latency.py --device cpu --models baseline flat3 flat6 baseline-8 wide-8
+```
+
+Training step time (`results/train_step.csv`; bf16 autocast on CUDA):
+
+```sh
+uv run python scripts/bench_step.py --device cuda --compile \
+  --out runs/bench/cuda-5090/step_bf16_compile_b32.jsonl
+uv run python scripts/bench_step.py --device cuda \
+  --out runs/bench/cuda-5090/step_bf16_eager_b32.jsonl
 ```
 
 Control (the Minari datasets download on first use):
@@ -509,21 +521,16 @@ uv run python scripts/bench_policy.py --device cpu --mode compile
 uv run python scripts/bench_policy.py --device mps
 for mode in eager reduce-overhead; do
   uv run python scripts/bench_policy.py --device cuda --dtype bf16 --mode $mode \
-    --out tmp/bench/cuda-5090/policy-$mode.json
+    --out runs/bench/cuda-5090/policy-$mode
 done
 ```
 
 Tables and figures:
 
 ```sh
-uv run python scripts/make_results.py    # runs/ and tmp/bench/ -> results/*.csv
+uv run python scripts/make_results.py    # runs/ (logs and runs/bench/) -> results/*.csv
 uv run python scripts/plot_results.py    # results/*.csv -> assets/fig*.svg, .png
 ```
-
-`train_step.csv` came from a short step-time benchmark that is not part of the repository,
-and `make_results.py` stops if its output
-(`tmp/bench/cuda-5090/step_bf16_{compile,eager}_b32.jsonl`) is missing. The training
-throughput in Section 4.5 comes from the training logs and does not need it.
 
 ## 8. Repository layout
 
@@ -539,7 +546,7 @@ src/flattnres/
   corpus.py, data.py, tokenizer.py   FineWeb-Edu reading, packed token data, tokenizer
   train.py         training loop
   control/         behavior-cloning policy, Minari data, simulator rollouts
-scripts/           tokenizer, data, training, latency benchmarks, results and figures
+scripts/           tokenizer, data, training, benchmarks, results and figures
 results/           CSVs behind every number in this README
 assets/            figures drawn from results/
 tests/             unit tests

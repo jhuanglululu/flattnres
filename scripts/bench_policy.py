@@ -102,7 +102,7 @@ def main() -> None:
     ap.add_argument("--steps", type=int, default=200, help="control steps per round")
     ap.add_argument("--warmup", type=int, default=2, help="discarded rounds")
     ap.add_argument("--rounds", type=int, default=7, help="measured rounds")
-    ap.add_argument("--out", default="tmp/bench/policy")
+    ap.add_argument("--out", default="runs/bench/policy", help="output folder")
     args = ap.parse_args()
     if args.mode == "reduce-overhead" and args.device != "cuda":
         ap.error("reduce-overhead (CUDA graphs) needs --device cuda")

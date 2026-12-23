@@ -198,7 +198,7 @@ def main() -> None:
         default="buffered",
         help="flat models' depth path; 'buffered' has fixed shapes (see fast_decode.py)",
     )
-    ap.add_argument("--out", default="tmp/bench/latency")
+    ap.add_argument("--out", default="runs/bench/latency", help="output folder")
     args = ap.parse_args()
 
     if args.list:
